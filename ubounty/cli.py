@@ -110,11 +110,21 @@ def main():
     browse_parser.add_argument("--page", "-p", type=int, default=1, help="Page number for pagination")
     browse_parser.set_defaults(func=cmd_browse)
     
+    # wallet commands
+    from ubounty.wallet import setup_wallet_parser
+    setup_wallet_parser(subparsers)
+    
     args = parser.parse_args()
     
     if args.command is None:
         parser.print_help()
         return
+    
+    # Handle wallet subcommands
+    if args.command == "wallet":
+        if not hasattr(args, 'func') or args.func is None:
+            parser.parse_args(["wallet", "--help"])
+            return
     
     args.func(args)
 

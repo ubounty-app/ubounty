@@ -59,12 +59,30 @@ Use --page 2 to see more
 - 🏷️ **Filter** - By language, amount, difficulty
 - 📄 **Paginate** - Handle large result sets
 - 🎨 **Color output** - Easy to scan terminal display
+- 💳 **Wallet** - Connect your Base wallet for payouts
+
+## Wallet Management
+
+```bash
+# Connect your wallet
+ubounty wallet connect 0x1234...abcd
+
+# Or connect interactively
+ubounty wallet connect
+
+# Show connected wallet
+ubounty wallet show
+
+# Disconnect wallet
+ubounty wallet disconnect
+```
+
+Your wallet address is stored locally in `~/.ubounty/config.json`. Private keys are never stored.
 
 ## Coming Soon
 
 - `ubounty claim <issue-url>` - Claim a bounty
 - `ubounty status` - Check your claimed bounties
-- `ubounty wallet` - Manage wallet connection
 
 ## License
 
