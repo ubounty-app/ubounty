@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ubounty"
+version = "0.1.0"
+description = "Minimal CLI for connecting a wallet to ubounty."
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [
+  { name = "ubounty" }
+]
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+dev = []
+
+[project.scripts]
+ubounty = "ubounty.cli:run"
