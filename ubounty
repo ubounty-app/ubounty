@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""
+ubounty CLI - wallet connect flow
+
+Commands implemented:
+  ubounty wallet connect   - prompts for a wallet address and stores it in ~/.ubounty/config.json
+  ubounty wallet show      - displays the connected wallet
+  ubounty wallet disconnect- removes the stored wallet
+
+Storage: ~/.ubounty/config.json with restricted permissions (0600)
+Address validation: basic Base/Ethereum address format (0x + 40 hex chars)
+
+Security: private keys are never requested or stored. If a wallet is already configured,
+the user is prompted to confirm overwriting.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from datetime import datetime
+from tempfile import NamedTemporaryFile
+
+CONFIG_DIR = os.path.expanduser("~/.ubounty")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+ETH_ADDR_REGEX = re.compile(r"^0x[0-9a-fA-F]{40}$")
+
+
+def ensure_config_dir():
+    if not os.path.isdir(CONFIG_DIR):
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        print(f"Warning: failed to read config file: {e}")
+        return {}
+
+
+def atomic_write_config(data):
+    ensure_config_dir()
+    # write to temp file in same directory then replace to be atomic
+    dirpath = CONFIG_DIR
+    with NamedTemporaryFile("w", dir=dirpath, delete=False, encoding="utf-8") as tf:
+        json.dump(data, tf, indent=2)
+        tf.flush()
+        tmpname = tf.name
+    try:
+        os.replace(tmpname, CONFIG_PATH)
+    except Exception:
+        # fallback: try copying
+        with open(tmpname, "r", encoding="utf-8") as s, open(CONFIG_PATH, "w", encoding="utf-8") as d:
+            d.write(s.read())
+        os.unlink(tmpname)
+    # make file readable/writeable only by user
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except Exception:
+        # On some platforms (Windows) chmod may have no effect
+        pass
+
+
+def validate_address(addr):
+    return bool(ETH_ADDR_REGEX.match(addr))
+
+
+def prompt_yes_no(prompt):
+    while True:
+        ans = input(prompt + " [y/N]: ").strip().lower()
+        if ans == "y" or ans == "yes":
+            return True
+        if ans == "n" or ans == "no" or ans == "":
+            return False
+        print("Please answer 'y' or 'n'.")
+
+
+def cmd_wallet_connect(args):
+    cfg = load_config()
+    existing = cfg.get("wallet_address")
+    if existing:
+        print(f"A wallet is already connected: {existing}")
+        if not prompt_yes_no("Do you want to overwrite the existing wallet?"):
+            print("Aborted. Existing wallet preserved.")
+            return 0
+
+    # Prompt for wallet address
+    addr = args.address
+    if not addr:
+        addr = input("Enter wallet address (0x...): ").strip()
+    if not validate_address(addr):
+        print("Invalid address format. Expected Base/Ethereum address like 0x followed by 40 hex chars.")
+        return 2
+
+    verified = False
+    if args.verify:
+        print("Signature verification requested but not implemented in this CLI (would require cryptographic dependency).")
+        print("You can verify ownership externally and use this tool to store the address only. NOTE: private keys must never be provided.")
+        if prompt_yes_no("Proceed to store the address without verification?"):
+            verified = False
+        else:
+            print("Aborted.")
+            return 0
+
+    new_cfg = cfg.copy()
+    new_cfg["wallet_address"] = addr
+    new_cfg["connected_at"] = datetime.utcnow().isoformat() + "Z"
+    new_cfg["verified"] = bool(verified)
+    atomic_write_config(new_cfg)
+    print(f"Wallet {addr} stored to {CONFIG_PATH}")
+    if existing:
+        print("Note: the previous wallet was overwritten.")
+    return 0
+
+
+def cmd_wallet_show(args):
+    cfg = load_config()
+    addr = cfg.get("wallet_address")
+    if not addr:
+        print("No wallet connected. Use 'ubounty wallet connect' to connect one.")
+        return 1
+    print("Connected wallet:")
+    print(f"  address : {addr}")
+    print(f"  connected_at : {cfg.get('connected_at')}")
+    print(f"  verified : {cfg.get('verified')}")
+    print(f"  config_file : {CONFIG_PATH}")
+    return 0
+
+
+def cmd_wallet_disconnect(args):
+    cfg = load_config()
+    if not cfg.get("wallet_address"):
+        print("No wallet is currently connected.")
+        return 1
+    if not args.force:
+        if not prompt_yes_no(f"Remove connected wallet {cfg.get('wallet_address')} from config?"):
+            print("Aborted.")
+            return 0
+    # Remove wallet keys but preserve other config if any
+    new_cfg = cfg.copy()
+    removed = {
+        "wallet_address": new_cfg.pop("wallet_address", None),
+        "connected_at": new_cfg.pop("connected_at", None),
+        "verified": new_cfg.pop("verified", None),
+    }
+    # If config is now empty, delete the file. Otherwise write reduced config.
+    if any(new_cfg.values()):
+        atomic_write_config(new_cfg)
+    else:
+        try:
+            os.remove(CONFIG_PATH)
+            print(f"Config file {CONFIG_PATH} removed.")
+        except FileNotFoundError:
+            pass
+    print(f"Disconnected wallet: {removed['wallet_address']}")
+    return 0
+
+
+def create_parser():
+    parser = argparse.ArgumentParser(prog="ubounty", description="ubounty CLI")
+    subparsers = parser.add_subparsers(dest="cmd")
+
+    wallet_p = subparsers.add_parser("wallet", help="wallet related commands")
+    wallet_sub = wallet_p.add_subparsers(dest="wallet_cmd")
+
+    connect_p = wallet_sub.add_parser("connect", help="connect a wallet (store address locally)")
+    connect_p.add_argument("address", nargs="?", help="Wallet address to connect (0x...)")
+    connect_p.add_argument("--verify", action="store_true", help="(optional) attempt to verify ownership via signature - not implemented")
+    connect_p.set_defaults(func=cmd_wallet_connect)
+
+    show_p = wallet_sub.add_parser("show", help="show currently connected wallet")
+    show_p.set_defaults(func=cmd_wallet_show)
+
+    disconnect_p = wallet_sub.add_parser("disconnect", help="disconnect and remove stored wallet")
+    disconnect_p.add_argument("--force", action="store_true", help="do not prompt for confirmation")
+    disconnect_p.set_defaults(func=cmd_wallet_disconnect)
+
+    return parser
+
+
+def main(argv=None):
+    parser = create_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        print("Interrupted.")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
